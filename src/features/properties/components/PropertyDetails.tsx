@@ -8,6 +8,18 @@ interface PropertyDetailsProps {
 }
 
 export function PropertyDetails({ property }: PropertyDetailsProps) {
+  const seenLocationParts = new Set<string>();
+  const locationLabel = [property.address, property.estate, property.city, property.state]
+    .map((part) => (part ?? "").trim())
+    .filter((part) => {
+      if (!part) return false;
+      const key = part.toLowerCase();
+      if (seenLocationParts.has(key)) return false;
+      seenLocationParts.add(key);
+      return true;
+    })
+    .join(", ");
+
   return (
     <div className="space-y-6">
       <div>
@@ -20,7 +32,7 @@ export function PropertyDetails({ property }: PropertyDetailsProps) {
         </div>
         <p className="flex items-center gap-1.5 text-gray-500 mt-1 text-sm">
           <MapPin size={14} />
-          {property.address}, {property.estate ? `${property.estate}, ` : ""}{property.city}
+          {locationLabel}
         </p>
       </div>
 
@@ -35,11 +47,13 @@ export function PropertyDetails({ property }: PropertyDetailsProps) {
           <span className="font-semibold">{property.bathrooms}</span>
           <span className="text-sm text-gray-500">Bathrooms</span>
         </div>
-        <div className="flex items-center gap-2 text-gray-700">
-          <Square size={20} className="text-blue-500" />
-          <span className="font-semibold">{property.area}m²</span>
-          <span className="text-sm text-gray-500">Area</span>
-        </div>
+        {property.area > 0 && (
+          <div className="flex items-center gap-2 text-gray-700">
+            <Square size={20} className="text-blue-500" />
+            <span className="font-semibold">{property.area}m²</span>
+            <span className="text-sm text-gray-500">Area</span>
+          </div>
+        )}
       </div>
 
       <div>

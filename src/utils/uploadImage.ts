@@ -8,19 +8,35 @@ export async function uploadImageToCloudinary(file: File): Promise<string> {
   });
 
   if (!response.ok) {
-    throw new Error("Image upload failed");
+    let message = "Image upload failed";
+    try {
+      const data = await response.json();
+      if (data?.error) message = data.error;
+    } catch {
+      // non-JSON error response — keep the generic message
+    }
+    throw new Error(message);
   }
 
   const data = await response.json();
+  if (!data?.url) throw new Error("Upload did not return an image URL");
   return data.url as string;
 }
 
+const ALLOWED_TYPES = [
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+];
+
 export function validateImageFile(file: File): string | null {
-  const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/jpg"];
   const maxSize = 5 * 1024 * 1024; // 5MB
 
-  if (!allowedTypes.includes(file.type)) {
-    return "Only JPEG, PNG, and WebP images are allowed";
+  if (!ALLOWED_TYPES.includes(file.type.toLowerCase())) {
+    return "Only JPEG, PNG, WebP and HEIC images are allowed";
   }
   if (file.size > maxSize) {
     return "Image must be smaller than 5MB";

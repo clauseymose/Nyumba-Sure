@@ -16,7 +16,7 @@ export function useAuth() {
 
   function redirectByRole() {
     if (!role) return;
-    router.push(ROLE_REDIRECTS[role]);
+    window.location.assign(ROLE_REDIRECTS[role]);
   }
 
   return { user, role, isLoading, isAuthenticated, redirectByRole, session };

@@ -67,7 +67,10 @@ export function PropertyCard({
         </h3>
         <p className="flex items-center gap-1 text-xs text-gray-500 mt-1">
           <MapPin size={12} />
-          {property.estate ? `${property.estate}, ` : ""}{property.city}
+          {[property.estate, property.city]
+            .map((part) => (part ?? "").trim())
+            .filter((part, index, arr) => part && arr.findIndex((p) => p.toLowerCase() === part.toLowerCase()) === index)
+            .join(", ")}
         </p>
 
         <div className="flex items-center gap-4 mt-3 text-sm text-gray-600">
@@ -79,10 +82,12 @@ export function PropertyCard({
             <Bath size={14} className="text-gray-400" />
             {property.bathrooms} bath
           </span>
-          <span className="flex items-center gap-1">
-            <Square size={14} className="text-gray-400" />
-            {property.area}m²
-          </span>
+          {property.area > 0 && (
+            <span className="flex items-center gap-1">
+              <Square size={14} className="text-gray-400" />
+              {property.area}m²
+            </span>
+          )}
         </div>
       </div>
     </Link>

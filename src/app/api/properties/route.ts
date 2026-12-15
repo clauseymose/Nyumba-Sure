@@ -92,7 +92,14 @@ export async function POST(req: NextRequest) {
     }
 
     const property = await prisma.property.create({
-      data: { ...parsed.data, landlordId: session.user.id, status: "pending" },
+      data: {
+        ...parsed.data,
+        area:       parsed.data.area ?? 0,
+        zipCode:    parsed.data.zipCode ?? "",
+        estate:     parsed.data.estate || null,
+        landlordId: session.user.id,
+        status:     "pending",
+      },
       select: { id: true, title: true, status: true, createdAt: true },
     });
 

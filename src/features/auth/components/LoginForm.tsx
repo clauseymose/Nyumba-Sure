@@ -61,13 +61,18 @@ export function LoginForm() {
 
       setLoadingMsg(msg);
 
+      const target =
+        role && role in ROLE_REDIRECTS
+          ? ROLE_REDIRECTS[role as keyof typeof ROLE_REDIRECTS]
+          : "/";
+
+      // Hard navigation so the freshly-set session cookie is picked up by
+      // middleware and server components on the very first load. Using
+      // router.push() here can serve a cached/unauth redirect and leave the
+      // dashboard blank until a manual refresh.
       setTimeout(() => {
-        if (role && role in ROLE_REDIRECTS) {
-          router.push(ROLE_REDIRECTS[role as keyof typeof ROLE_REDIRECTS]);
-        } else {
-          router.push("/");
-        }
-      }, 600);
+        window.location.assign(target);
+      }, 400);
     } catch (err: unknown) {
       setFullLoading(false);
       toast.error(err instanceof Error ? err.message : "Login failed. Please try again.");

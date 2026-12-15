@@ -17,9 +17,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "No file provided" }, { status: 400 });
     }
 
-    const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/jpg"];
-    if (!allowedTypes.includes(file.type)) {
-      return NextResponse.json({ error: "Only JPEG, PNG and WebP allowed" }, { status: 400 });
+    const allowedTypes = [
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+      "image/jpg",
+      "image/heic",
+      "image/heif",
+    ];
+    if (!allowedTypes.includes(file.type.toLowerCase())) {
+      return NextResponse.json(
+        { error: "Only JPEG, PNG, WebP and HEIC images are allowed" },
+        { status: 400 }
+      );
     }
 
     if (file.size > 5 * 1024 * 1024) {

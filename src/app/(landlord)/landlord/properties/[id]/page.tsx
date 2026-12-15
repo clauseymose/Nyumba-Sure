@@ -109,7 +109,9 @@ export default function LandlordPropertyViewPage() {
         <div className="flex gap-6 text-sm text-gray-600">
           <span className="flex items-center gap-1.5"><Bed    size={15} className="text-blue-500" />{property.bedrooms} bed{property.bedrooms !== 1 ? "s" : ""}</span>
           <span className="flex items-center gap-1.5"><Bath   size={15} className="text-blue-500" />{property.bathrooms} bath</span>
-          <span className="flex items-center gap-1.5"><Square size={15} className="text-blue-500" />{property.area}m²</span>
+          {property.area > 0 && (
+            <span className="flex items-center gap-1.5"><Square size={15} className="text-blue-500" />{property.area}m²</span>
+          )}
         </div>
         <p className="flex items-center gap-1.5 text-sm text-gray-500">
           <MapPin size={14} />{property.address}, {property.city}, {property.state}

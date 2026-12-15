@@ -9,22 +9,43 @@ import { MapPin as PinIcon, AlertTriangle } from "lucide-react";
 interface PropertyLocationPickerProps {
   initialLat?: number;
   initialLng?: number;
-  onPick:      (lat: number, lng: number) => void;
+  /** Controlled coordinates — when these change (e.g. from manual address
+   *  entry) the map flies to the new point and moves the pin. */
+  lat?:        number;
+  lng?:        number;
+  onPick:      (lat: number, lng: number, options?: { approximate?: boolean }) => void;
 }
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN ?? "";
+const DEFAULT_CENTER = { lat: -1.286389, lng: 36.817223 };
 
-export function PropertyLocationPicker({ initialLat, initialLng, onPick }: PropertyLocationPickerProps) {
+export function PropertyLocationPicker({
+  initialLat,
+  initialLng,
+  lat,
+  lng,
+  onPick,
+}: PropertyLocationPickerProps) {
   const { loaded, error } = useMapboxLoader();
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef        = useRef<any>(null);
-  const markerRef      = useRef<any>(null);
-  const [coords, setCoords] = useState<{ lat: number; lng: number }>({
-    lat: initialLat ?? -1.286389,
-    lng: initialLng ?? 36.817223,
-  });
+  const markerRef     = useRef<any>(null);
+  const onPickRef     = useRef(onPick);
+  onPickRef.current   = onPick;
 
-  const placeMarker = useCallback((lat: number, lng: number) => {
+  const startLat = lat ?? initialLat;
+  const startLng = lng ?? initialLng;
+
+  const [coords, setCoords] = useState<{ lat: number; lng: number }>({
+    lat: startLat ?? DEFAULT_CENTER.lat,
+    lng: startLng ?? DEFAULT_CENTER.lng,
+  });
+  const coordsRef = useRef(coords);
+  coordsRef.current = coords;
+
+  const hasSelection = startLat !== undefined && startLng !== undefined;
+
+  const placeMarker = useCallback((latVal: number, lngVal: number) => {
     const mapboxgl = window.mapboxgl;
     if (!mapRef.current) return;
 
@@ -37,15 +58,22 @@ export function PropertyLocationPicker({ initialLat, initialLng, onPick }: Prope
     `;
 
     markerRef.current = new mapboxgl.Marker({ element: el, draggable: true })
-      .setLngLat([lng, lat])
+      .setLngLat([lngVal, latVal])
       .addTo(mapRef.current);
 
     markerRef.current.on("dragend", () => {
       const pos = markerRef.current.getLngLat();
       setCoords({ lat: pos.lat, lng: pos.lng });
-      onPick(pos.lat, pos.lng);
+      onPickRef.current(pos.lat, pos.lng, { approximate: false });
     });
-  }, [onPick]);
+  }, []);
+
+  const removeMarker = useCallback(() => {
+    if (markerRef.current) {
+      markerRef.current.remove();
+      markerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     if (!loaded || !containerRef.current || mapRef.current || !MAPBOX_TOKEN) return;
@@ -56,27 +84,48 @@ export function PropertyLocationPicker({ initialLat, initialLng, onPick }: Prope
     const map = new mapboxgl.Map({
       container: containerRef.current,
       style:     "mapbox://styles/mapbox/streets-v12",
-      center:    [coords.lng, coords.lat],
+      center:    [coordsRef.current.lng, coordsRef.current.lat],
       zoom:      13,
     });
 
     map.on("click", (e: any) => {
-      const { lat, lng } = e.lngLat;
-      setCoords({ lat, lng });
-      onPick(lat, lng);
-      placeMarker(lat, lng);
+      const { lat: clickedLat, lng: clickedLng } = e.lngLat;
+      setCoords({ lat: clickedLat, lng: clickedLng });
+      onPickRef.current(clickedLat, clickedLng, { approximate: false });
+      placeMarker(clickedLat, clickedLng);
     });
 
-    map.on("load", () => placeMarker(coords.lat, coords.lng));
+    map.on("load", () => {
+      if (startLat !== undefined && startLng !== undefined) {
+        placeMarker(startLat, startLng);
+      }
+    });
 
     mapRef.current = map;
-    return () => { map.remove(); mapRef.current = null; };
+    return () => { map.remove(); mapRef.current = null; markerRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded]);
 
+  // Sync external (controlled) coordinates — e.g. when location details are
+  // typed manually and geocoded, or when reverse geocoding returns a point.
+  useEffect(() => {
+    if (lat === undefined || lng === undefined) return;
+    setCoords({ lat, lng });
+    if (!mapRef.current) return;
+
+    if (markerRef.current) {
+      markerRef.current.setLngLat([lng, lat]);
+    } else {
+      placeMarker(lat, lng);
+    }
+    mapRef.current.flyTo({ center: [lng, lat], zoom: 15 });
+  }, [lat, lng, placeMarker]);
+
   function handleLocationFound(result: { latitude: number; longitude: number }) {
     setCoords({ lat: result.latitude, lng: result.longitude });
-    onPick(result.latitude, result.longitude);
+    // A search result resolves to the general area, not the exact plot —
+    // surface it as approximate so the landlord can refine the pin.
+    onPickRef.current(result.latitude, result.longitude, { approximate: true });
     if (mapRef.current) {
       mapRef.current.flyTo({ center: [result.longitude, result.latitude], zoom: 15 });
       placeMarker(result.latitude, result.longitude);
@@ -89,7 +138,6 @@ export function PropertyLocationPicker({ initialLat, initialLng, onPick }: Prope
         p-6 flex flex-col items-center gap-2 text-gray-400 dark:text-gray-500 text-center">
         <AlertTriangle size={24} />
         <p className="text-sm">Map unavailable — set NEXT_PUBLIC_MAPBOX_TOKEN to enable location pinning.</p>
-        <p className="text-xs">You can still submit the property without exact coordinates.</p>
       </div>
     );
   }
@@ -103,7 +151,7 @@ export function PropertyLocationPicker({ initialLat, initialLng, onPick }: Prope
       <div ref={containerRef} className="w-full h-64 rounded-2xl overflow-hidden border border-gray-200 dark:border-gray-800" />
       <p className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
         <PinIcon size={12} />
-        Click on the map or search above to drop a pin at your property&apos;s exact location.
+        Click on the map or drag the pin to mark your property&apos;s exact location. Searching a name gives an approximate point.
       </p>
     </div>
   );

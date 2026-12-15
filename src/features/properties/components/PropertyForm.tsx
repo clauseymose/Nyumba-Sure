@@ -1,25 +1,39 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { createPropertySchema, CreatePropertyInput } from "../validations/property.schema";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
-import { AMENITIES, NAIROBI_ESTATES } from "@/lib/constants";
+import { AMENITIES } from "@/lib/constants";
 import { uploadImageToCloudinary, validateImageFile } from "@/utils/uploadImage";
 import { useToast } from "@/hooks/useToast";
-import { X, Upload, Loader2, MapPin } from "lucide-react";
+import { X, Upload, Loader2, MapPin, AlertTriangle, CheckCircle2 } from "lucide-react";
 import Image from "next/image";
 import { PropertyLocationPicker } from "@/features/maps/components/PropertyLocationPicker";
-import { findApproximateCoordinatesForCity } from "@/features/maps/services/map.service";
-import { geocodeAddress } from "@/features/maps/services/geocode.service";
+import { geocodeAddress, reverseGeocode } from "@/features/maps/services/geocode.service";
 import { useDebounce } from "@/hooks/useDebounce";
 
 interface PropertyFormProps {
   defaultValues?: Partial<CreatePropertyInput>;
   onSubmit:       (data: CreatePropertyInput) => Promise<void>;
   submitLabel?:   string;
+}
+
+type LocationPrecision = "exact" | "approximate";
+
+function buildLocationQuery(fields: {
+  address?: string | null;
+  estate?:  string | null;
+  city?:    string | null;
+  state?:   string | null;
+}): string {
+  const parts = [fields.address, fields.estate, fields.city, fields.state]
+    .map((part) => (part ?? "").trim())
+    .filter(Boolean);
+  if (parts.length === 0) return "";
+  return [...parts, "Kenya"].join(", ");
 }
 
 export function PropertyForm({ defaultValues, onSubmit, submitLabel = "Save property" }: PropertyFormProps) {
@@ -34,81 +48,173 @@ export function PropertyForm({ defaultValues, onSubmit, submitLabel = "Save prop
       ? { lat: defaultValues.latitude, lng: defaultValues.longitude }
       : null
   );
-  const [geocoding, setGeocoding] = useState(false);
-  const [addressForGeocode, setAddressForGeocode] = useState("");
-  const debouncedAddress = useDebounce(addressForGeocode, 800);
+  const [locationPrecision, setLocationPrecision] = useState<LocationPrecision | null>(
+    defaultValues?.latitude !== undefined && defaultValues?.longitude !== undefined ? "exact" : null
+  );
+  const [resolvingLocation, setResolvingLocation] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
 
   const {
     register,
     handleSubmit,
     setValue,
+    getValues,
     watch,
     formState: { errors, isSubmitting },
   } = useForm<CreatePropertyInput>({
     resolver: zodResolver(createPropertySchema),
     defaultValues: {
-      ...defaultValues,
-      images:    defaultValues?.images    ?? [],
-      amenities: defaultValues?.amenities ?? [],
-      latitude:  defaultValues?.latitude,
-      longitude: defaultValues?.longitude,
+      title:       defaultValues?.title       ?? "",
+      description: defaultValues?.description ?? "",
+      price:       defaultValues?.price,
+      bedrooms:    defaultValues?.bedrooms,
+      bathrooms:   defaultValues?.bathrooms,
+      area:        defaultValues?.area,
+      address:     defaultValues?.address     ?? "",
+      city:        defaultValues?.city        ?? "",
+      state:       defaultValues?.state       ?? "",
+      zipCode:     defaultValues?.zipCode     ?? "",
+      estate:      defaultValues?.estate      ?? "",
+      images:      defaultValues?.images      ?? [],
+      amenities:   defaultValues?.amenities   ?? [],
+      latitude:    defaultValues?.latitude,
+      longitude:   defaultValues?.longitude,
     },
   });
 
-  const watchedEstate  = watch("estate");
   const watchedAddress = watch("address");
+  const watchedEstate  = watch("estate");
   const watchedCity    = watch("city");
+  const watchedState   = watch("state");
 
-  const handlePick = useCallback((lat: number, lng: number) => {
-    setCoords({ lat, lng });
-    setValue("latitude", lat);
-    setValue("longitude", lng);
-  }, [setValue]);
+  // Remember the location string we last filled programmatically (from a pin
+  // or from geocoding) so manual-edit geocoding doesn't loop.
+  const lastLocationTextRef = useRef(
+    buildLocationQuery({
+      address: defaultValues?.address,
+      estate:  defaultValues?.estate,
+      city:    defaultValues?.city,
+      state:   defaultValues?.state,
+    })
+  );
+  const locationSeq = useRef(0);
 
-  const triggerGeocode = useCallback(async (query: string) => {
-    if (query.trim().length < 5) return;
-    setGeocoding(true);
-    try {
-      const result = await geocodeAddress(query);
-      if (result) handlePick(result.latitude, result.longitude);
-    } finally {
-      setGeocoding(false);
-    }
-  }, [handlePick]);
+  const locationText = useMemo(
+    () =>
+      buildLocationQuery({
+        address: watchedAddress,
+        estate:  watchedEstate,
+        city:    watchedCity,
+        state:   watchedState,
+      }),
+    [watchedAddress, watchedEstate, watchedCity, watchedState]
+  );
+  const debouncedLocationText = useDebounce(locationText, 900);
 
-  // Estate selected → try the fast DB-backed lookup first, fall back to Mapbox geocoding
-  async function handleEstateChange(estate: string) {
-    setValue("estate", estate);
-    if (!estate) return;
+  const applyLocationFields = useCallback(
+    (fields: { address: string; estate: string; city: string; state: string; zipCode: string }) => {
+      lastLocationTextRef.current = buildLocationQuery(fields);
+      setValue("address", fields.address, { shouldValidate: true, shouldDirty: true });
+      setValue("estate",  fields.estate,  { shouldValidate: true, shouldDirty: true });
+      setValue("city",    fields.city,    { shouldValidate: true, shouldDirty: true });
+      setValue("state",   fields.state,   { shouldValidate: true, shouldDirty: true });
+      setValue("zipCode", fields.zipCode, { shouldValidate: true, shouldDirty: true });
+    },
+    [setValue]
+  );
 
-    try {
-      const result = await findApproximateCoordinatesForCity(estate);
-      if (result) {
-        handlePick(result.latitude, result.longitude);
-        toast.success(`Map centered on ${estate}`);
-        return;
+  // ── Pin picked / dragged / searched / geocoded → reverse-geocode details ──
+  const handlePick = useCallback(
+    async (lat: number, lng: number, options?: { approximate?: boolean }) => {
+      setCoords({ lat, lng });
+      setValue("latitude", lat,  { shouldValidate: true });
+      setValue("longitude", lng, { shouldValidate: true });
+      setLocationPrecision(options?.approximate ? "approximate" : "exact");
+      setLocationError(null);
+
+      const seq = ++locationSeq.current;
+      setResolvingLocation(true);
+      try {
+        const details = await reverseGeocode(lat, lng);
+        if (seq !== locationSeq.current) return;
+
+        if (details) {
+          applyLocationFields({
+            address: details.address,
+            estate:  details.estate,
+            city:    details.city,
+            state:   details.state,
+            zipCode: details.zipCode,
+          });
+        } else {
+          // Reverse geocoding unavailable — still fill what we know from the pin.
+          applyLocationFields({
+            address: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+            estate:  "",
+            city:    "Nairobi",
+            state:   "Nairobi County",
+            zipCode: "",
+          });
+        }
+      } finally {
+        if (seq === locationSeq.current) setResolvingLocation(false);
       }
-    } catch {
-      // fall through to geocoding
-    }
+    },
+    [applyLocationFields, setValue]
+  );
 
-    await triggerGeocode(`${estate}, Nairobi, Kenya`);
-  }
-
-  function handleAddressBlur() {
-    const combined = [watchedAddress, watchedEstate, watchedCity, "Kenya"]
-      .filter(Boolean)
-      .join(", ");
-    setAddressForGeocode(combined);
-  }
-
-  // Fires whenever the debounced full address string settles
+  // ── Manual location details edit → place an approximate pin ──
   useEffect(() => {
-    if (debouncedAddress) triggerGeocode(debouncedAddress);
-  }, [debouncedAddress, triggerGeocode]);
+    if (!debouncedLocationText) return;
+    if (debouncedLocationText === lastLocationTextRef.current) return;
+    if (debouncedLocationText.replace(/, Kenya$/, "").trim().length < 4) return;
+
+    let cancelled = false;
+    const seq = ++locationSeq.current;
+    setResolvingLocation(true);
+    setLocationError(null);
+
+    (async () => {
+      try {
+        const result = await geocodeAddress(debouncedLocationText);
+        if (cancelled || seq !== locationSeq.current) return;
+        if (!result) {
+          setLocationError("Couldn't find that location on the map. Click the map to place the pin manually.");
+          return;
+        }
+        lastLocationTextRef.current = debouncedLocationText;
+        setCoords({ lat: result.latitude, lng: result.longitude });
+        setValue("latitude", result.latitude,  { shouldValidate: true });
+        setValue("longitude", result.longitude, { shouldValidate: true });
+        setLocationPrecision("approximate");
+
+        // Fill any missing fields from the resolved point, but never
+        // overwrite what the landlord typed manually.
+        const details = await reverseGeocode(result.latitude, result.longitude);
+        if (cancelled || seq !== locationSeq.current || !details) return;
+
+        const current = getValues();
+        const next = {
+          address: (current.address ?? "").trim() || details.address,
+          estate:  (current.estate  ?? "").trim() || details.estate,
+          city:    (current.city    ?? "").trim() || details.city,
+          state:   (current.state   ?? "").trim() || details.state,
+          zipCode: (current.zipCode ?? "").trim() || details.zipCode,
+        };
+        applyLocationFields(next);
+      } finally {
+        if (!cancelled && seq === locationSeq.current) setResolvingLocation(false);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [debouncedLocationText, setValue, getValues, applyLocationFields]);
 
   async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0) return;
+
     if (images.length + files.length > 10) {
       toast.error("Maximum 10 images allowed");
       return;
@@ -127,7 +233,7 @@ export function PropertyForm({ defaultValues, onSubmit, submitLabel = "Save prop
       setImages(newImages);
       setValue("images", newImages);
     } catch (err: any) {
-      toast.error(err.message);
+      toast.error(err?.message || "Image upload failed");
     } finally {
       setUploading(false);
     }
@@ -149,7 +255,21 @@ export function PropertyForm({ defaultValues, onSubmit, submitLabel = "Save prop
 
   async function onFormSubmit(data: CreatePropertyInput) {
     if (images.length === 0) { toast.error("Please upload at least one image"); return; }
-    await onSubmit({ ...data, images, amenities: selectedAmenities, latitude: coords?.lat, longitude: coords?.lng });
+    if (!coords) { toast.error("Please pick your property's location on the map"); return; }
+
+    const existingArea = defaultValues?.area;
+    await onSubmit({
+      ...data,
+      // Area is no longer collected from landlords; preserve legacy values
+      // when editing older listings and store 0 for new ones.
+      area:      existingArea && existingArea > 0 ? existingArea : 0,
+      zipCode:   data.zipCode ?? "",
+      estate:    data.estate ?? "",
+      images,
+      amenities: selectedAmenities,
+      latitude:  coords.lat,
+      longitude: coords.lng,
+    });
   }
 
   return (
@@ -177,55 +297,22 @@ export function PropertyForm({ defaultValues, onSubmit, submitLabel = "Save prop
         {errors.description && <p className="text-xs text-red-500">{errors.description.message}</p>}
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Input label="Price (KSh/mo)" type="number" required error={errors.price?.message} {...register("price", { valueAsNumber: true })} />
         <Input label="Bedrooms" type="number" required error={errors.bedrooms?.message} {...register("bedrooms", { valueAsNumber: true })} />
         <Input label="Bathrooms" type="number" step="0.5" required error={errors.bathrooms?.message} {...register("bathrooms", { valueAsNumber: true })} />
-        <Input label="Area (m²)" type="number" required error={errors.area?.message} {...register("area", { valueAsNumber: true })} />
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <Input
-          label="Street address"
-          required
-          error={errors.address?.message}
-          {...register("address")}
-          onBlur={handleAddressBlur}
-        />
-        <div className="flex flex-col gap-1">
-          <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Estate / Neighbourhood</label>
-          <select
-            value={watchedEstate ?? ""}
-            onChange={(e) => handleEstateChange(e.target.value)}
-            className="border border-gray-300 dark:border-gray-700 rounded-lg px-3 py-2 text-sm
-              bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100
-              focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            <option value="">Select estate...</option>
-            {NAIROBI_ESTATES.map((e) => <option key={e} value={e}>{e}</option>)}
-          </select>
-        </div>
-        <Input
-          label="City"
-          required
-          defaultValue="Nairobi"
-          error={errors.city?.message}
-          {...register("city")}
-          onBlur={handleAddressBlur}
-        />
-        <Input label="County / State" required defaultValue="Nairobi County" error={errors.state?.message} {...register("state")} />
-        <Input label="Postal code" required error={errors.zipCode?.message} {...register("zipCode")} />
       </div>
 
       <div>
         <div className="flex items-center justify-between mb-2">
           <label className="text-sm font-medium text-gray-700 dark:text-gray-300 flex items-center gap-1.5">
             <MapPin size={14} />
-            Exact location on map
+            Property location <span className="text-red-500">*</span>
           </label>
-          {geocoding && (
+          {resolvingLocation && (
             <span className="flex items-center gap-1.5 text-xs text-blue-500">
-              <Loader2 size={12} className="animate-spin" /> Locating address...
+              <Loader2 size={12} className="animate-spin" />
+              Resolving location...
             </span>
           )}
         </div>
@@ -233,6 +320,8 @@ export function PropertyForm({ defaultValues, onSubmit, submitLabel = "Save prop
         <PropertyLocationPicker
           initialLat={coords?.lat}
           initialLng={coords?.lng}
+          lat={coords?.lat}
+          lng={coords?.lng}
           onPick={handlePick}
         />
 
@@ -248,11 +337,72 @@ export function PropertyForm({ defaultValues, onSubmit, submitLabel = "Save prop
             </span>
           </span>
         </div>
+
         {!coords && (
           <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
-            No location pinned yet — this property won&apos;t appear in map or radius searches until you select a point above.
+            Pick your property&apos;s location on the map above — the address details will be filled in automatically.
           </p>
         )}
+
+        {coords && locationPrecision === "approximate" && (
+          <div className="mt-2 flex items-start gap-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+            <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+            <span>
+              Pin is not precise — it was placed approximately from the location details you entered or searched.
+              Drag the pin or click the exact spot on the map to make it precise.
+            </span>
+          </div>
+        )}
+
+        {coords && locationPrecision === "exact" && (
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-green-600 dark:text-green-400">
+            <CheckCircle2 size={13} />
+            Location details were auto-filled from your map pin.
+          </p>
+        )}
+
+        {locationError && (
+          <p className="mt-2 text-xs text-red-500 dark:text-red-400">{locationError}</p>
+        )}
+
+        <div className="mt-4 rounded-xl border border-gray-200 dark:border-gray-700 p-4">
+          <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
+            Location details are filled automatically when you pick a pin. You can also type them
+            manually — the pin will be placed approximately and you can drag it to refine.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Input
+              label="Street address"
+              placeholder="Auto-filled from map pin"
+              error={errors.address?.message}
+              {...register("address")}
+            />
+            <Input
+              label="Estate / Neighbourhood"
+              placeholder="Auto-filled from map pin"
+              error={errors.estate?.message}
+              {...register("estate")}
+            />
+            <Input
+              label="City / Town"
+              placeholder="Auto-filled from map pin"
+              error={errors.city?.message}
+              {...register("city")}
+            />
+            <Input
+              label="County / State"
+              placeholder="Auto-filled from map pin"
+              error={errors.state?.message}
+              {...register("state")}
+            />
+            <Input
+              label="Postal code"
+              placeholder="Auto-filled from map pin"
+              error={errors.zipCode?.message}
+              {...register("zipCode")}
+            />
+          </div>
+        </div>
       </div>
 
       <div>
