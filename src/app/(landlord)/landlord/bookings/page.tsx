@@ -4,11 +4,12 @@ import { useBookings } from "@/features/bookings/hooks/useBookings";
 import { BookingCard } from "@/features/bookings/components/BookingCard";
 import { SectionHeader } from "@/components/shared/SectionHeader";
 import { LoadingState } from "@/components/shared/LoadingState";
+import { ErrorState } from "@/components/shared/ErrorState";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { CalendarCheck } from "lucide-react";
 
 export default function LandlordBookingsPage() {
-  const { bookings, loading, refresh } = useBookings();
+  const { bookings, loading, error, refresh } = useBookings();
 
   return (
     <div className="space-y-6">
@@ -19,6 +20,8 @@ export default function LandlordBookingsPage() {
 
       {loading ? (
         <LoadingState />
+      ) : error ? (
+        <ErrorState message={error} onRetry={refresh} />
       ) : bookings.length === 0 ? (
         <EmptyState
           icon={CalendarCheck}

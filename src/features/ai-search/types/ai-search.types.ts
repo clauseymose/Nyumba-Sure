@@ -4,6 +4,9 @@ export interface ParsedSearchIntent {
   minPrice?:   number;
   city?:       string;
   estate?:     string;
+  /** Free-text term left over after structured parsing — matched against
+   *  property title, description, address, estate and city. */
+  searchTerm?: string;
   amenities:   string[];
   rawQuery:    string;
   confidence:  "high" | "medium" | "low";

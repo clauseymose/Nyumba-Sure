@@ -32,23 +32,38 @@ export async function getApprovedProperties(filters: PropertyFilters) {
 
   const andClauses: Record<string, unknown>[] = [];
   if (city) {
-    // Match either the city or the estate/neighbourhood name.
+    // Match the city, the estate/neighbourhood name, or the street address.
     andClauses.push({
       OR: [
-        { city:   { contains: city, mode: "insensitive" } },
-        { estate: { contains: city, mode: "insensitive" } },
+        { city:    { contains: city, mode: "insensitive" } },
+        { estate:  { contains: city, mode: "insensitive" } },
+        { address: { contains: city, mode: "insensitive" } },
       ],
     });
   }
   if (search) {
-    andClauses.push({
-      OR: [
-        { title:       { contains: search, mode: "insensitive" } },
-        { description: { contains: search, mode: "insensitive" } },
-        { address:     { contains: search, mode: "insensitive" } },
-        { estate:      { contains: search, mode: "insensitive" } },
-      ],
-    });
+    // Tokenized search: every word must match at least one field. This lets
+    // free-text queries like "thika road view" match across fields (e.g. a
+    // title with "view" and an address with "thika road") instead of only
+    // matching the exact contiguous phrase in a single column.
+    const terms = search
+      .trim()
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .slice(0, 8);
+
+    for (const term of terms) {
+      andClauses.push({
+        OR: [
+          { title:       { contains: term, mode: "insensitive" } },
+          { description: { contains: term, mode: "insensitive" } },
+          { address:     { contains: term, mode: "insensitive" } },
+          { estate:      { contains: term, mode: "insensitive" } },
+          { city:        { contains: term, mode: "insensitive" } },
+        ],
+      });
+    }
   }
   if (andClauses.length > 0) where.AND = andClauses;
 

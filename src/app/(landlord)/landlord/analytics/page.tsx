@@ -12,7 +12,7 @@ export default function LandlordAnalyticsPage() {
   useEffect(() => {
     Promise.all([
       fetch("/api/properties?landlord=me").then((r) => r.json()),
-      fetch("/api/bookings/landlord").then((r) => r.json()),
+      fetch("/api/bookings/landlords").then((r) => r.json()),
     ]).then(([props, bookings]) => {
       setData({ properties: props.data ?? [], bookings: bookings.data ?? [] });
     }).finally(() => setLoading(false));

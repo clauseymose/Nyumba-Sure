@@ -12,7 +12,7 @@ export async function createBooking(data: CreateBookingData) {
 }
 
 export async function fetchLandlordBookings() {
-  const res = await fetch("/api/bookings/landlord");
+  const res = await fetch("/api/bookings/landlords");
   if (!res.ok) throw new Error("Failed to fetch bookings");
   return res.json();
 }

@@ -17,6 +17,7 @@ export function intentToPropertyFilters(intent: ParsedSearchIntent): PropertyFil
     bedrooms:  intent.bedrooms,
     minPrice:  intent.minPrice,
     maxPrice:  intent.maxPrice,
+    search:    intent.searchTerm,
     amenities: intent.amenities.length > 0 ? intent.amenities : undefined,
     page:      1,
     limit:     12,
