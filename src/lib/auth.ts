@@ -3,6 +3,7 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import { prisma } from "./prisma";
 import { comparePassword } from "./bcrypt";
+import { logAudit } from "@/server/services/audit.service";
 
 export const authOptions: NextAuthOptions = {
   adapter: PrismaAdapter(prisma) as any,
@@ -82,6 +83,22 @@ export const authOptions: NextAuthOptions = {
         (session.user as any).emailVerified = token.emailVerified;
       }
       return session;
+    },
+  },
+  events: {
+    async signIn({ user }) {
+      // Record admin logins in the audit trail so the Audit Logs page shows
+      // recent admin activity even before any moderation action is taken.
+      const role = (user as { role?: string }).role;
+      if (role === "admin" || role === "super_admin") {
+        await logAudit({
+          action:      "LOGIN",
+          performedBy: user.id,
+          targetType:  "User",
+          targetId:    user.id,
+          details:     `Signed in: ${user.email ?? "unknown"}`,
+        });
+      }
     },
   },
   secret: process.env.NEXTAUTH_SECRET,

@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { hashPassword } from "@/lib/bcrypt";
+import { logAdminAction } from "@/server/services/audit.service";
 import { z } from "zod";
 
 const schema = z.object({ password: z.string().min(8) });
@@ -27,14 +28,14 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       data:  { passwordHash: await hashPassword(parsed.data.password) },
     });
 
-    await prisma.adminAction.create({
-      data: {
-        adminId:    session.user.id,
-        action:     "PASSWORD_RESET",
-        targetType: "User",
-        targetId:   params.id,
-        details:    `Password reset for ${target.email}`,
-      },
+    await logAdminAction({
+      action:      "PASSWORD_RESET",
+      auditAction: "PASSWORD_RESET",
+      performedBy: session.user.id,
+      targetType:  "User",
+      targetId:    params.id,
+      details:     `Password reset for ${target.email}`,
+      req,
     });
 
     return NextResponse.json({ success: true, message: "Password reset successfully" });

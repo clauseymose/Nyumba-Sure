@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { logAdminAction } from "@/server/services/audit.service";
 
-export async function PATCH(_: NextRequest, { params }: { params: { id: string } }) {
+export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== "super_admin") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -21,14 +22,16 @@ export async function PATCH(_: NextRequest, { params }: { params: { id: string }
       data:  { isActive: !target.isActive },
     });
 
-    await prisma.adminAction.create({
-      data: {
-        adminId:    session.user.id,
-        action:     updated.isActive ? "USER_REACTIVATED" : "USER_SUSPENDED",
-        targetType: "User",
-        targetId:   params.id,
-        details:    target.email,
-      },
+    await logAdminAction({
+      action:      updated.isActive ? "USER_REACTIVATED" : "USER_SUSPENDED",
+      auditAction: "USER_DISABLED",
+      performedBy: session.user.id,
+      targetType:  "User",
+      targetId:    params.id,
+      details:     updated.isActive
+        ? `Reactivated ${target.email}`
+        : `Suspended ${target.email}`,
+      req,
     });
 
     return NextResponse.json({

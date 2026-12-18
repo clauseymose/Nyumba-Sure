@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { hashPassword } from "@/lib/bcrypt";
-import { logAudit } from "./audit.service";
+import { logAdminAction } from "./audit.service";
 import { getSkipTake, buildPaginationResult, PaginationParams } from "@/lib/pagination";
 
 export interface CreateAdminInput {
@@ -29,8 +29,9 @@ export async function createAdmin(input: CreateAdminInput, createdBy: string) {
     select: { id: true, email: true, fullLegalName: true, role: true, isActive: true, createdAt: true },
   });
 
-  await logAudit({
+  await logAdminAction({
     action:      "ADMIN_CREATED",
+    auditAction: "ADMIN_CREATED",
     performedBy: createdBy,
     targetType:  "User",
     targetId:    admin.id,
@@ -50,8 +51,9 @@ export async function suspendOrReactivateUser(targetId: string, performedBy: str
     data:  { isActive: !target.isActive },
   });
 
-  await logAudit({
+  await logAdminAction({
     action:      "USER_DISABLED",
+    auditAction: "USER_DISABLED",
     performedBy,
     targetType:  "User",
     targetId,
@@ -69,8 +71,9 @@ export async function resetUserPassword(targetId: string, newPassword: string, p
   const passwordHash = await hashPassword(newPassword);
   await prisma.user.update({ where: { id: targetId }, data: { passwordHash } });
 
-  await logAudit({
+  await logAdminAction({
     action:      "PASSWORD_RESET",
+    auditAction: "PASSWORD_RESET",
     performedBy,
     targetType:  "User",
     targetId,
@@ -88,8 +91,9 @@ export async function changeUserRole(targetId: string, newRole: "tenant" | "land
     data:  { role: newRole },
   });
 
-  await logAudit({
+  await logAdminAction({
     action:      "ROLE_CHANGED",
+    auditAction: "ROLE_CHANGED",
     performedBy,
     targetType:  "User",
     targetId,

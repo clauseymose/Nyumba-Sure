@@ -41,6 +41,59 @@ export async function logAudit(params: LogAuditParams): Promise<void> {
   }
 }
 
+interface LogAdminActionParams {
+  /** Free-form label stored on the admin's own activity timeline. */
+  action:      string;
+  /** Structured action shown on the admin Audit Logs page. */
+  auditAction: AuditAction;
+  performedBy: string;
+  targetType:  string;
+  targetId:    string;
+  details?:    string;
+  status?:     "success" | "failure";
+  req?:        NextRequest;
+}
+
+/**
+ * Records an admin operation in both places:
+ *  - `AdminAction` powers the per-admin activity timeline.
+ *  - `AuditLog` powers the admin-wide Audit Logs page.
+ *
+ * Keeping these in one helper avoids the previous bug where most admin
+ * routes only wrote `AdminAction`, leaving the Audit Logs page empty.
+ */
+export async function logAdminAction(params: LogAdminActionParams): Promise<void> {
+  try {
+    const { ipAddress, userAgent } = extractRequestMeta(params.req);
+    await prisma.$transaction([
+      prisma.adminAction.create({
+        data: {
+          adminId:    params.performedBy,
+          action:     params.action,
+          targetType: params.targetType,
+          targetId:   params.targetId,
+          details:    params.details,
+        },
+      }),
+      prisma.auditLog.create({
+        data: {
+          action:      params.auditAction,
+          performedBy: params.performedBy,
+          targetType:  params.targetType,
+          targetId:    params.targetId,
+          details:     params.details,
+          status:      params.status ?? "success",
+          ipAddress,
+          userAgent,
+        },
+      }),
+    ]);
+  } catch (err) {
+    // Audit logging must never crash the calling request
+    console.error("[audit] Failed to log admin action:", err);
+  }
+}
+
 export interface AuditLogFilters {
   adminId?:    string;
   action?:     string;

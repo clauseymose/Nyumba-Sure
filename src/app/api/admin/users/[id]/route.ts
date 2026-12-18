@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { hashPassword } from "@/lib/bcrypt";
+import { logAdminAction } from "@/server/services/audit.service";
 import { z } from "zod";
 
 const updateSchema = z.object({
@@ -79,14 +80,18 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       select: { id: true, email: true, fullLegalName: true, isActive: true, role: true },
     });
 
-    await prisma.adminAction.create({
-      data: {
-        adminId:    session.user.id,
-        action:     "ADMIN_UPDATED",
-        targetType: "User",
-        targetId:   params.id,
-        details:    JSON.stringify(rest),
-      },
+    const updatedFields = [
+      ...Object.keys(rest),
+      ...(password ? ["password"] : []),
+    ];
+    await logAdminAction({
+      action:      "USER_UPDATED",
+      auditAction: "USER_UPDATED",
+      performedBy: session.user.id,
+      targetType:  "User",
+      targetId:    params.id,
+      details:     `Updated ${target.email}: ${updatedFields.join(", ") || "profile"}`,
+      req,
     });
 
     return NextResponse.json({ success: true, data: updated });
@@ -95,7 +100,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   }
 }
 
-export async function DELETE(_: NextRequest, { params }: { params: { id: string } }) {
+export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== "super_admin") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -110,14 +115,14 @@ export async function DELETE(_: NextRequest, { params }: { params: { id: string 
 
     await prisma.user.delete({ where: { id: params.id } });
 
-    await prisma.adminAction.create({
-      data: {
-        adminId:    session.user.id,
-        action:     "ADMIN_DELETED",
-        targetType: "User",
-        targetId:   params.id,
-        details:    `Deleted ${target.role}: ${target.email}`,
-      },
+    await logAdminAction({
+      action:      "USER_DELETED",
+      auditAction: "USER_DELETED",
+      performedBy: session.user.id,
+      targetType:  "User",
+      targetId:    params.id,
+      details:     `Deleted ${target.role}: ${target.email}`,
+      req,
     });
 
     return NextResponse.json({ success: true, message: "Admin deleted" });

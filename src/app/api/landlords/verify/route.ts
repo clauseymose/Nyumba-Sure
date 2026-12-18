@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { VerificationStatus } from "@prisma/client";
+import { logAdminAction } from "@/server/services/audit.service";
 import {
   successResponse, errorResponse, unauthorizedResponse, forbiddenResponse, serverErrorResponse,
 } from "@/lib/api-response";
@@ -35,6 +36,16 @@ export async function PATCH(req: NextRequest) {
           },
         }),
       },
+    });
+
+    await logAdminAction({
+      action:      action === "verify" ? "LANDLORD_VERIFIED" : "LANDLORD_REJECTED",
+      auditAction: action === "verify" ? "LANDLORD_VERIFIED" : "LANDLORD_REJECTED",
+      performedBy: session.user.id,
+      targetType:  "User",
+      targetId:    updated.id,
+      details:     `${action === "verify" ? "Verified" : "Rejected"} landlord ${updated.email}`,
+      req,
     });
 
     return successResponse(

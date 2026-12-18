@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { hashPassword } from "@/lib/bcrypt";
+import { logAdminAction } from "@/server/services/audit.service";
 import { z } from "zod";
 
 const createAdminSchema = z.object({
@@ -80,14 +81,14 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    await prisma.adminAction.create({
-      data: {
-        adminId:    session.user.id,
-        action:     "ADMIN_CREATED",
-        targetType: "User",
-        targetId:   admin.id,
-        details:    `Created admin: ${email}`,
-      },
+    await logAdminAction({
+      action:      "ADMIN_CREATED",
+      auditAction: "ADMIN_CREATED",
+      performedBy: session.user.id,
+      targetType:  "User",
+      targetId:    admin.id,
+      details:     `Created admin: ${email}`,
+      req,
     });
 
     return NextResponse.json({ success: true, data: admin, message: "Admin created" }, { status: 201 });

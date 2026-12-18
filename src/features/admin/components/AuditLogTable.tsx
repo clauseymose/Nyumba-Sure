@@ -54,7 +54,8 @@ export function AuditLogTable() {
         >
           <option value="">All actions</option>
           {["LOGIN", "LOGOUT", "PROPERTY_APPROVED", "PROPERTY_REJECTED", "USER_CREATED",
-            "USER_DISABLED", "ADMIN_CREATED", "TICKET_UPDATED", "ROLE_CHANGED",
+            "USER_UPDATED", "USER_DELETED", "USER_DISABLED", "LANDLORD_VERIFIED",
+            "LANDLORD_REJECTED", "ADMIN_CREATED", "TICKET_UPDATED", "ROLE_CHANGED",
             "PASSWORD_RESET", "EXPORT_REPORT"].map((a) => (
             <option key={a} value={a}>{a.replace(/_/g, " ")}</option>
           ))}

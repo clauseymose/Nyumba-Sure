@@ -28,9 +28,17 @@ export function PropertyCard({
   }
 );
 
+  // Tenant listings live at /tenant/property/[id], while the landlord detail
+  // page lives at /landlord/properties/[id] (plural). Building the wrong path
+  // here previously caused a 404 when landlords clicked one of their cards.
+  const detailsHref =
+    linkPrefix === "/landlord"
+      ? `/landlord/properties/${property.id}`
+      : `${linkPrefix}/property/${property.id}`;
+
   return (
     <Link
-      href={`${linkPrefix}/property/${property.id}`}
+      href={detailsHref}
       className="group block bg-white rounded-2xl overflow-hidden border border-gray-100
         shadow-sm hover:shadow-md transition-all duration-200"
     >
